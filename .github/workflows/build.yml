@@ -1,47 +1,79 @@
-name: Build APK
+
+name: Build APK and Create Release
 
 on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - name: Zip ho to khol do aur project dhundo
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP and Find Project
         id: find
         run: |
           shopt -s nullglob
+
           for z in *.zip; do
             mkdir -p "_unzipped/${z%.zip}"
             unzip -oq "$z" -d "_unzipped/${z%.zip}"
           done
-          f=$(find . -name 'settings.gradle*' -not -path './.git/*' | awk '{ print length($0) " " $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)
-          if [ -z "$f" ]; then echo "settings.gradle nahi mila"; exit 1; fi
+
+          f=$(find . -name 'settings.gradle*' \
+            -not -path './.git/*' \
+            | awk '{ print length($0) " " $0 }' \
+            | sort -n | head -n 1 | cut -d' ' -f2-)
+
+          if [ -z "$f" ]; then
+            echo "settings.gradle nahi mila"
+            exit 1
+          fi
+
           echo "Project folder: $(dirname "$f")"
           echo "dir=$(dirname "$f")" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
 
-      - name: Android SDK ready karo
+      - name: Setup Android SDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
-      - name: APK banao
+      - name: Build APK
         working-directory: ${{ steps.find.outputs.dir }}
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
         with:
           name: AllSpeakers-apk
           path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: AllSpeakers APK Build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          files: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true
